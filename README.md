@@ -1,10 +1,10 @@
 # CutFlow
 
-中文 macOS 菜单栏文件剪切工具。独立实现 Command X 的核心工作方式：在 Finder 中按 `⌘X` 调用原生“复制”菜单命令，仅在此次剪切产生的文件剪贴板仍有效时，按 `⌘V` 调用原生“将项目移到这里”。文件移动、同名冲突和撤销由 Finder 处理。ForkLift 继续使用按键转换。当前正式版本为 1.1.4（build 16）。
+中文 macOS 菜单栏文件剪切工具。独立实现 Command X 的核心工作方式：在 Finder 中按 `⌘X` 调用原生“复制”菜单命令，仅在此次剪切产生的文件剪贴板仍有效时，按 `⌘V` 调用原生“将项目移到这里”。文件移动、同名冲突和撤销由 Finder 处理。ForkLift 继续使用按键转换。当前正式版本为 1.1.5（build 17）。
 
 ## 安装与使用
 
-1. 打开 `CutFlow-1.1.4-macOS-universal.dmg`，将 `CutFlow.app` 拖到旁边的 `Applications`；ZIP 包也可解压后手动拖入“应用程序”文件夹。升级时先退出旧版。
+1. 打开 `CutFlow-1.1.5-macOS-universal.dmg`，将 `CutFlow.app` 拖到旁边的 `Applications`；ZIP 包也可解压后手动拖入“应用程序”文件夹。升级时先退出旧版。
 2. 双击打开。点击菜单栏的剪刀图标可打开设置。
 3. 点击“打开辅助功能设置”，在“系统设置 → 隐私与安全性 → 辅助功能”中开启 CutFlow。macOS 27 中对应页面名称为“设备控制和数据访问”。若未列出，点击 `+` 添加安装后的应用。
 4. 返回 CutFlow，点击“重新检测”。应用会显示检测结果，并实际尝试辅助功能调用和事件监听。
@@ -94,7 +94,7 @@ bash scripts/build.sh /path/to/output
 制作拖放式 DMG：
 
 ```sh
-bash scripts/package-dmg.sh dist/CutFlow.app dist/CutFlow-1.1.4-macOS-universal.dmg
+bash scripts/package-dmg.sh dist/CutFlow.app dist/CutFlow-1.1.5-macOS-universal.dmg
 ```
 
 运行测试：
@@ -102,6 +102,11 @@ bash scripts/package-dmg.sh dist/CutFlow.app dist/CutFlow-1.1.4-macOS-universal.
 ```sh
 swift test
 ```
+
+## 1.1.5 修复（build 17，2026-12-22）
+
+- 修复图标和画廊视图中选中文件夹后按 `⌘V`，文件被移到当前目录而不是所选文件夹的问题。1.1.4 受影响，文件没有丢失，可在当时打开的目录（目标文件夹的上一级）找到。
+- 列表视图中同一操作不再多等约 1.5 秒。验证范围见 [测试报告](TESTING.md)。
 
 ## 1.1.4 修复与验证状态（2026-09-23）
 

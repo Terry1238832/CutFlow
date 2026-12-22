@@ -11,6 +11,26 @@ final class FinderContextMenuTests: XCTestCase {
         XCTAssertFalse(FinderContextMenu.isMoveItem(identifier: "cmdMoveItemsHere:", enabled: false))
     }
 
+    func testBackgroundMenuNeverCountsAsTheSelectedFolder() {
+        // Identifiers read from Finder on macOS 27.2: icon/gallery empty area,
+        // then the selected folder's own menu.
+        XCTAssertEqual(FinderContextMenu.menuTarget(identifiers:
+            ["cmdNewFolderAtMouseLocation:", "paste:", "cmdMoveItemsHere:", "cmdPasteExactly:", ""]), .background)
+        XCTAssertEqual(FinderContextMenu.menuTarget(identifiers:
+            ["cmdOpenInNewTab:", "cmdOpenInNewWindow:", "paste:", "cmdMoveItemsHere:", "cmdPasteExactly:", ""]), .folderItem)
+    }
+
+    func testNewFolderWithSelectionDoesNotRejectAnItemMenu() {
+        XCTAssertEqual(FinderContextMenu.menuTarget(identifiers:
+            ["cmdOpenInNewTab:", "cmdNewFolderWithSelection:", "cmdMoveItemsHere:"]), .folderItem)
+    }
+
+    func testHalfFilledMenuIsNotTrusted() {
+        XCTAssertEqual(FinderContextMenu.menuTarget(identifiers: []), .unknown)
+        XCTAssertEqual(FinderContextMenu.menuTarget(identifiers: ["paste:", "cmdMoveItemsHere:"]), .unknown)
+        XCTAssertEqual(FinderContextMenu.menuTarget(identifiers: ["cmdOpenInNewTab:", "cmdNewFolderAtMouseLocation:"]), .background)
+    }
+
     func testContextMenuWaitsForPhysicalCommandRelease() {
         XCTAssertFalse(FinderContextMenu.canOpenMenu(physicalFlags: [.maskCommand]))
         XCTAssertFalse(FinderContextMenu.canOpenMenu(physicalFlags: [.maskCommand, .maskControl]))

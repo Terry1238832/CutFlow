@@ -4,12 +4,24 @@ import ApplicationServices
 /// Finder's file-item context menu targets the selected folder. Its toolbar
 /// and Edit menus target the open directory, even with a folder selected.
 enum FinderContextMenu {
-    typealias Executor = (pid_t, @escaping () -> Bool, @escaping () -> Bool,
+    typealias Executor = (pid_t, URL, @escaping () -> Bool, @escaping () -> Bool,
                           @escaping (FinderMenuCommand.Outcome) -> Void) -> Void
     static let eventMarker: Int64 = 0x435546435458
 
     static func isMoveItem(identifier: String?, enabled: Bool) -> Bool {
         identifier == "cmdMoveItemsHere:" && enabled
+    }
+
+    enum MenuTarget: Equatable { case folderItem, background, unknown }
+
+    /// The same Move command also exists in the menu of a view's empty area,
+    /// where it targets the open directory instead of the selected folder.
+    /// Require positive evidence of an item menu; a menu can be half-filled.
+    static func menuTarget(identifiers: [String]) -> MenuTarget {
+        let backgroundCommands: Set<String> = ["cmdNewFolder:", "cmdNewFolderAtMouseLocation:"]
+        if identifiers.contains(where: backgroundCommands.contains) { return .background }
+        let itemCommands: Set<String> = ["cmdOpen:", "cmdOpenInNewTab:", "cmdOpenInNewWindow:"]
+        return identifiers.contains(where: itemCommands.contains) ? .folderItem : .unknown
     }
 
     static func canOpenMenu(physicalFlags: CGEventFlags) -> Bool {
@@ -34,7 +46,7 @@ enum FinderContextMenu {
         return event
     }
 
-    static func perform(pid: pid_t, preflight: @escaping () -> Bool,
+    static func perform(pid: pid_t, folder: URL, preflight: @escaping () -> Bool,
                         transactionValid: @escaping () -> Bool,
                         completion: @escaping (FinderMenuCommand.Outcome) -> Void) {
         let releaseDeadline = ProcessInfo.processInfo.systemUptime + 1.5
@@ -52,13 +64,13 @@ enum FinderContextMenu {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: waitForCommandRelease)
                 return
             }
-            performAfterRelease(pid: pid, preflight: preflight,
+            performAfterRelease(pid: pid, folder: folder, preflight: preflight,
                                 transactionValid: transactionValid, completion: completion)
         }
         waitForCommandRelease()
     }
 
-    private static func performAfterRelease(pid: pid_t, preflight: @escaping () -> Bool,
+    private static func performAfterRelease(pid: pid_t, folder: URL, preflight: @escaping () -> Bool,
                                             transactionValid: @escaping () -> Bool,
                                             completion: @escaping (FinderMenuCommand.Outcome) -> Void) {
         let app = AXUIElementCreateApplication(pid)
@@ -106,7 +118,11 @@ enum FinderContextMenu {
                 shownMenu = menu
                 // Direct children only: never execute Services or plug-in items.
                 let items = children(menu).prefix(100)
-                if let move = items.first(where: {
+                let target = menuTarget(identifiers: items.compactMap { value($0, kAXIdentifierAttribute) as? String })
+                guard target != .background else {
+                    finish(.failed("Finder 打开的不是所选文件夹的菜单，未执行移动。请打开目标文件夹后再粘贴。")); return
+                }
+                if target == .folderItem, let move = items.first(where: {
                     isMoveItem(identifier: value($0, kAXIdentifierAttribute) as? String,
                                enabled: (value($0, kAXEnabledAttribute) as? Bool) == true)
                 }) {
@@ -122,11 +138,18 @@ enum FinderContextMenu {
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: poll)
         }
-        var actions: CFArray?
-        AXUIElementCopyActionNames(focus, &actions)
-        if (actions as? [String] ?? []).contains(kAXShowMenuAction) {
+        // In icon and gallery view the focused element is the whole list, whose
+        // menu targets the open directory. Ask the selected folder itself; only
+        // an outline shows the selected row's menu when asked directly.
+        let opener = menuOpener(folder: folder, focus: focus)
+            ?? (value(focus, kAXRoleAttribute) as? String == kAXOutlineRole && showsMenu(focus) ? focus : nil)
+        if let opener {
             guard valid() else { finish(.failed("执行前选择已变化。")); return }
-            let result = AXUIElementPerformAction(focus, kAXShowMenuAction as CFString)
+            // Finder does not answer while the menu it just opened is tracking.
+            // Without a short limit this call waits out the system default
+            // (about 1.5 s) with the menu already on screen.
+            AXUIElementSetMessagingTimeout(opener, 0.05)
+            let result = AXUIElementPerformAction(opener, kAXShowMenuAction as CFString)
             guard result == .success || result == .cannotComplete else {
                 finish(.failed("Finder 无法显示文件夹快捷菜单（\(result.rawValue)）。")); return
             }
@@ -140,6 +163,31 @@ enum FinderContextMenu {
             up.postToPid(pid)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: poll)
+    }
+
+    private static func showsMenu(_ node: AXUIElement) -> Bool {
+        var actions: CFArray?
+        AXUIElementCopyActionNames(node, &actions)
+        return (actions as? [String] ?? []).contains(kAXShowMenuAction)
+    }
+
+    /// The part of the selected item that carries the verified folder's URL.
+    private static func menuOpener(folder: URL, focus: AXUIElement) -> AXUIElement? {
+        let wanted = folder.resolvingSymlinksInPath().standardizedFileURL.path
+        let selected = (value(focus, kAXSelectedRowsAttribute) as? [AXUIElement])
+            ?? (value(focus, kAXSelectedChildrenAttribute) as? [AXUIElement]) ?? []
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.2
+        for item in selected.prefix(8) {
+            var queue = [item]
+            var index = 0
+            while index < queue.count, index < 48, ProcessInfo.processInfo.systemUptime < deadline {
+                let node = queue[index]; index += 1
+                if let url = value(node, kAXURLAttribute) as? URL, url.isFileURL,
+                   url.resolvingSymlinksInPath().standardizedFileURL.path == wanted, showsMenu(node) { return node }
+                queue += children(node).prefix(max(0, 48 - queue.count))
+            }
+        }
+        return nil
     }
 
     private static func fileView(_ window: AXUIElement) -> AXUIElement? {

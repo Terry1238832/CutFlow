@@ -18,6 +18,7 @@ final class FinderCommandTests: XCTestCase {
     private var invalidateBeforePress = false
     private var destination: FinderPasteDestination.Decision = .currentDirectory
     private var contextRequests = 0
+    private var contextFolder: URL?
     private var contextMoves = 0
     private var contextChecks: [() -> Void] = []
     private var onMenuOpened: (() -> Void)?
@@ -40,8 +41,9 @@ final class FinderCommandTests: XCTestCase {
             return outcome
         }, scheduleCommand: { [unowned self] in queued.append($0) },
         finderDestination: { [unowned self] _, _ in destination },
-        finderContextMove: { [unowned self] _, preflight, transactionValid, finish in
+        finderContextMove: { [unowned self] _, folder, preflight, transactionValid, finish in
             contextRequests += 1
+            contextFolder = folder
             contextChecks.append { [unowned self] in
                 guard preflight() else { finish(.failed("文件夹菜单已取消")); return }
                 onMenuOpened?()
@@ -90,6 +92,7 @@ final class FinderCommandTests: XCTestCase {
         XCTAssertFalse(service.cutFileURLs.isEmpty)
         finishContextMove()
         XCTAssertEqual(contextMoves, 1)
+        XCTAssertEqual(contextFolder?.path, "/tmp/cutflow-target")
         XCTAssertEqual(actions, [.copy])
         XCTAssertEqual(service.session.state, .idle)
         XCTAssertTrue(service.cutFileURLs.isEmpty)

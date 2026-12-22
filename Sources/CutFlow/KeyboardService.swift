@@ -312,7 +312,7 @@ final class KeyboardService {
                 case let .unavailable(reason): self.fail(reason)
                 case let .folder(folder):
                     self.record("正在原地移动到选中文件夹")
-                    self.finderContextMove(app.pid, {
+                    self.finderContextMove(app.pid, folder, {
                         valid() && self.finderDestination(app.pid, self.cutFileURLs) == .folder(folder)
                     }, {
                         // Finder's context menu takes focus and can obscure
