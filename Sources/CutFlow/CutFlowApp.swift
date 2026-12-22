@@ -1,11 +1,18 @@
 import SwiftUI
 import AppKit
+import CutFlowCore
 
 @main
 struct CutFlowApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     var body: some Scene {
-        Settings { SettingsSceneView(delegate: delegate) }
+        // macOS opens this window by itself at launch. AppDelegate decides when to show the settings,
+        // so without this a missing grant opens two identical windows.
+        if #available(macOS 15.0, *) {
+            return Settings { SettingsSceneView(delegate: delegate) }.defaultLaunchBehavior(.suppressed)
+        } else {
+            return Settings { SettingsSceneView(delegate: delegate) }
+        }
     }
 }
 
@@ -41,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         model.onStatusChange = { [weak self] in self?.updateMenu() }
         updateMenu()
-        if !UserDefaults.standard.bool(forKey: "didLaunch") || !model.trusted {
+        if !UserDefaults.standard.bool(forKey: "didLaunch") || !model.trusted || model.accessScope == .chosenApps {
             showSettings()
             UserDefaults.standard.set(true, forKey: "didLaunch")
         }
@@ -104,6 +111,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     }
 }
 
+/// Numbered steps for the permission page of the macOS that is running.
+struct AccessGuideView: View {
+    let guide: AccessGuide
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(guide.title).font(.system(size: 12, weight: .semibold))
+            ForEach(Array(guide.steps.enumerated()), id: \.offset) { index, step in
+                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                    Text("\(index + 1).").font(.system(size: 12, weight: .semibold)).monospacedDigit().foregroundStyle(.secondary)
+                    Text(step).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                }.accessibilityElement(children: .combine)
+            }
+            Text(guide.note).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct SettingsView: View {
     @ObservedObject var model: AppModel
     private let accent = Color(red: 0.39, green: 0.31, blue: 0.89)
@@ -138,23 +163,23 @@ struct SettingsView: View {
 
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 10) {
-                        Image(systemName: model.shortcutFailure != nil ? "exclamationmark.triangle.fill" : (model.trusted && model.running ? "checkmark.circle.fill" : "lock.circle.fill"))
-                            .font(.system(size: 23)).foregroundStyle(model.trusted && model.running && model.shortcutFailure == nil ? Color.green : Color.orange)
+                        Image(systemName: model.shortcutFailure != nil ? "exclamationmark.triangle.fill" : (model.isReady ? "checkmark.circle.fill" : "lock.circle.fill"))
+                            .font(.system(size: 23)).foregroundStyle(model.isReady && model.shortcutFailure == nil ? Color.green : Color.orange)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(model.status).font(.system(size: 14, weight: .semibold))
                             Text(model.statusDetail).font(.system(size: 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 0)
                     }
-                    if !model.trusted || !model.running {
+                    if !model.isReady {
                         HStack {
-                            Button("打开辅助功能设置") { model.openAccessibility() }.buttonStyle(.borderedProminent)
+                            Button("打开授权设置") { model.openAccessibility() }.buttonStyle(.borderedProminent)
                             Button("重新检测") { model.recheck() }
                             Button("定位当前应用") { model.revealApplication() }
                         }
-                        Text("开关已开启却无效：先在辅助功能列表中选中旧 CutFlow，点击 − 移除；再点击 +，添加“定位当前应用”显示的这份应用并开启，然后返回重新检测。更新后的临时签名或另一份同名应用可能与旧授权不匹配。")
-                            .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    } else if model.pendingCount > 0 {
+                        AccessGuideView(guide: AccessGuide(pane: model.accessPane, scope: model.accessScope))
+                    }
+                    if model.pendingCount > 0 {
                         Button("取消当前剪切") { model.keyboard.cancel() }
                     }
                     if let message = model.detectionMessage {

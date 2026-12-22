@@ -6,6 +6,7 @@ import CutFlowCore
 final class AppModel: ObservableObject {
     @Published var trusted = AXIsProcessTrusted()
     @Published var running = false
+    @Published var accessScope = AccessScope.none
     @Published var pendingCount = 0
     @Published var waiting = false
     @Published var launchAtLogin = false
@@ -22,6 +23,7 @@ final class AppModel: ObservableObject {
         didSet { UserDefaults.standard.set(dimCutFiles, forKey: "dimCutFiles"); updateDimming() }
     }
     let applicationPath = Bundle.main.bundleURL.path
+    let accessPane = AccessPane.current
     @Published var enabled = UserDefaults.standard.object(forKey: "enabled") as? Bool ?? true {
         didSet { UserDefaults.standard.set(enabled, forKey: "enabled"); keyboard.enabled = enabled }
     }
@@ -59,23 +61,34 @@ final class AppModel: ObservableObject {
     }
 
     var status: String {
-        if !trusted { return "需要辅助功能权限" }
+        if !trusted { return accessScope == .chosenApps ? "只允许了部分 App" : "需要“\(accessPane.name)”权限" }
         if !enabled { return "已暂停" }
         if !running { return "快捷键监听尚未启动" }
         if pendingCount > 0 { return "已剪切 \(pendingCount) 个项目" }
         if waiting { return "正在获取所选文件…" }
         if shortcutFailure != nil { return "上次操作未完成" }
+        if accessScope == .chosenApps { return "只允许了部分 App" }
         return "已就绪，等待剪切"
     }
 
     var statusDetail: String {
-        if !trusted { return "系统尚未认可当前运行的这份 CutFlow。若开关已开启，请查看下方修复步骤。" }
+        if !trusted {
+            return accessScope == .chosenApps ? Self.limitedDetail : "系统尚未认可当前运行的这份 CutFlow。\(Self.staleClipboardWarning)请按下方步骤授权。"
+        }
         if !enabled { return "重新启用后，快捷键会恢复工作。" }
-        if !running { return "请检查辅助功能权限，然后退出并重新打开 CutFlow。" }
+        if !running { return "请检查“\(accessPane.name)”权限，然后退出并重新打开 CutFlow。" }
         if pendingCount > 0 { return "选中一个目标文件夹，或进入目标目录后按 ⌘V 移动。按 Esc 取消剪切。" }
         if let shortcutFailure { return shortcutFailure }
+        if accessScope == .chosenApps { return Self.limitedDetail }
         return "文件移动及同名冲突由 Finder 或 ForkLift 处理。"
     }
+
+    private static let limitedDetail = "CutFlow 可能收不到 ⌘X 和 ⌘V；这时按 ⌘V，会贴出以前复制的文件。请按下方步骤改成完整授权。"
+    /// Without the grant ⌘X does nothing, so Finder's own ⌘V pastes whatever was copied before.
+    private static let staleClipboardWarning = "现在按 ⌘X 不会剪切，再按 ⌘V 会贴出以前复制的文件。"
+
+    /// Working fully: allowed for every app and listening.
+    var isReady: Bool { trusted && running && accessScope != .chosenApps }
 
     func refresh(forceRetry: Bool = false) {
         let check = AccessibilityCheck.read()
@@ -85,11 +98,13 @@ final class AppModel: ObservableObject {
         else if keyboard.running { keyboard.stop() }
         trusted = AccessEvidence(reportedTrust: check.reportedTrust, accessibility: check.probe,
                                  eventTapActive: keyboard.tapIsActive).hasAccess
-        accessDiagnostic = "系统权限标志：\(check.reportedTrust ? "已认可" : "未认可")\n辅助功能：\(check.detail)\n快捷键监听：\(keyboard.tapIsActive ? "已启动" : "未启动")\n进程：\(ProcessInfo.processInfo.processIdentifier)"
+        let allApps = AccessibilityCheck.trustedForAllApps()
+        accessScope = AccessScope(hasAccess: trusted, reportedTrust: check.reportedTrust, trustedForAllApps: allApps)
+        accessDiagnostic = "授权页面：\(accessPane.name)\n授权范围：\(allApps.map { $0 ? "全部 App" : "未包含全部 App" } ?? "此系统不区分")\n系统权限标志：\(check.reportedTrust ? "已认可" : "未认可")\n辅助功能：\(check.detail)\n快捷键监听：\(keyboard.tapIsActive ? "已启动" : "未启动")\n进程：\(ProcessInfo.processInfo.processIdentifier)"
         launchAtLogin = SMAppService.mainApp.status == .enabled
         loginNeedsApproval = SMAppService.mainApp.status == .requiresApproval
         synchronize()
-        if trusted && running { detectionMessage = nil }
+        if isReady { detectionMessage = nil }
     }
 
     private func updateDimming() {
@@ -143,9 +158,9 @@ final class AppModel: ObservableObject {
     func recheck() {
         refresh(forceRetry: true)
         let time = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
-        detectionMessage = trusted && running
+        detectionMessage = isReady
             ? "\(time) 检测通过，快捷键监听已启动。"
-            : "\(time) 已重新尝试；当前应用仍未获得可用授权。请按下方步骤重新添加当前这一份应用。"
+            : "\(time) 已重新尝试；当前应用仍未获得完整授权。请按下方步骤处理当前这一份应用。"
     }
 
     func restartKeyboardListener() {
@@ -171,6 +186,7 @@ final class AppModel: ObservableObject {
         onStatusChange?()
     }
 
+    /// The request comes first: from macOS 27.3 it shows nothing, but puts CutFlow under + → Recently Requested.
     func openAccessibility() {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)

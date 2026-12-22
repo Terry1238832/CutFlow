@@ -7,6 +7,20 @@ struct AccessibilityCheck {
     let probe: AccessEvidence.Probe
     let detail: String
 
+    /// Whether macOS lets CutFlow control every app. Nil before macOS 27.3, where the question doesn't exist:
+    /// older systems ignore the option and answer yes, so the constants are looked up instead of written out.
+    static func trustedForAllApps() -> Bool? {
+        guard let key = constant("kAXTrustedCheckOptionTargetBundleIdentifier"),
+              let everyApp = constant("kAXTrustedCheckTargetAllApplications") else { return nil }
+        return AXIsProcessTrustedWithOptions([key: everyApp] as CFDictionary)
+    }
+
+    private static func constant(_ name: String) -> String? {
+        let everyLoadedLibrary = UnsafeMutableRawPointer(bitPattern: -2) // RTLD_DEFAULT
+        guard let address = dlsym(everyLoadedLibrary, name) else { return nil }
+        return address.assumingMemoryBound(to: CFString.self).pointee as String
+    }
+
     static func read() -> AccessibilityCheck {
         let reported = AXIsProcessTrustedWithOptions(nil)
         guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first else {
